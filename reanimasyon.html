@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>2D Harita Kaza Simülatörü - Kayıt Özellikli</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <style>
+        body { margin: 0; padding: 0; overflow: hidden; font-family: 'Segoe UI', sans-serif; }
+        #map { height: 100vh; width: 100vw; z-index: 1; }
+        
+        /* Layers */
+        #lighting-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 800; pointer-events: none; overflow: hidden; }
+        #weather-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 900; pointer-events: none; overflow: hidden; }
+
+        /* Coordinate Input Panel (Sol Üst) */
+        #coord-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 2000;
+            background: rgba(31, 41, 55, 0.95);
+            padding: 8px;
+            border-radius: 6px;
+            display: flex;
+            gap: 6px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+            border: 1px solid #4b5563;
+            align-items: center;
+        }
+        #coord-panel input {
+            width: 110px;
+            background: #111827;
+            border: 1px solid #374151;
+            color: #e5e7eb;
+            padding: 6px;
+            border-radius: 4px;
+            font-size: 0.8rem;
+            outline: none;
+        }
+        #coord-panel input:focus { border-color: #3b82f6; }
+        #coord-panel button {
+            background: #2563eb;
+            color: white;
+            border: none;
+            padding: 6px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            transition: background 0.2s;
+        }
+        #coord-panel button:hover { background: #1d4ed8; }
+
+        /* Modal Overlay */
+        #modal-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.6); z-index: 9999;
+            display: none; justify-content: center; align-items: center;
+        }
+        .modal-box {
+            background: #1f2937; padding: 20px; border-radius: 10px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.5); text-align: center;
+            border: 1px solid #374151; max-width: 300px; width: 90%;
+        }
+
+        /* Route Animation */
+        @keyframes dash-flow { to { stroke-dashoffset: -20; } }
+        .route-flow {
+            stroke-dasharray: 10, 10; animation: dash-flow 1s linear infinite; cursor: pointer;
+            transition: stroke-width 0.2s, stroke 0.2s; stroke-opacity: 1 !important; pointer-events: stroke; 
+        }
+        .route-flow:hover { stroke-width: 6px; filter: drop-shadow(0 0 5px rgba(255,255,255,0.8)); }
+
+        /* Wait Point Icons */
+        .wait-point-icon {
+            background: #fbbf24; border: 2px solid #fff; border-radius: 50%;
+            text-align: center; line-height: 24px; color: #78350f; font-size: 14px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.6); transition: transform 0.2s;
+            pointer-events: auto !important; cursor: pointer;
+        }
+        .wait-point-icon:hover { transform: scale(1.3); z-index: 10000 !important; background: #f59e0b; }
+
+        /* Traffic Light Box */
+        .traffic-light-container {
+            background: #1f2937; border: 2px solid #d1d5db; border-radius: 6px;
+            display: flex; flex-direction: column; align-items: center; justify-content: space-evenly;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.7); pointer-events: auto !important; cursor: pointer; padding: 2px;
+        }
+        .t-light { width: 10px; height: 10px; border-radius: 50%; background: #374151; margin: 1px 0; transition: all 0.3s; border: 1px solid #000; }
+        .traffic-light-red .light-red { background: #ef4444; box-shadow: 0 0 8px #ef4444; }
+        .traffic-light-red .light-green { background: #064e3b; }
+        .traffic-light-green .light-red { background: #7f1d1d; }
+        .traffic-light-green .light-green { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+
+        .wait-label {
+            position: absolute; top: -22px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.8); color: #fff; padding: 2px 6px; border-radius: 4px;
+            font-size: 10px; font-weight: bold; white-space: nowrap; border: 1px solid #4b5563;
+            pointer-events: none; z-index: 10001;
+        }
+        .violation-label { background: #7f1d1d !important; border-color: #ef4444 !important; color: #fecaca !important; }
+
+        /* Weather & UI Styles */
+        .effect-rain { background-image: linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0.6)), linear-gradient(to bottom, rgba(255,255,255,0), rgba(180,200,255,0.4)); background-size: 2px 40px, 1px 20px; animation: rain-fall 0.3s linear infinite; }
+        @keyframes rain-fall { from { background-position: 0 0, 10px 0; } to { background-position: 0 100vh, 10px 100vh; } }
+        .effect-hail { background-image: radial-gradient(circle, #fff 40%, transparent 50%), radial-gradient(circle, #fff 40%, transparent 50%); background-size: 10px 10px, 12px 12px; background-position: 0 0, 20px 20px; animation: hail-fall 0.4s linear infinite; opacity: 0.8; }
+        @keyframes hail-fall { 0% { background-position: 0 0, 20px 20px; } 100% { background-position: 10px 100vh, 30px 100vh; } }
+        .effect-snow { background-image: radial-gradient(circle, rgba(255,255,255,0.9) 2px, transparent 3px), radial-gradient(circle, rgba(255,255,255,0.7) 1px, transparent 2px); background-size: 50px 50px, 30px 30px; animation: snow-fall 3s linear infinite; }
+        @keyframes snow-fall { 0% { background-position: 0 0, 0 0; } 100% { background-position: 20px 100vh, -20px 100vh; } }
+        .effect-fog { background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.6) 25%, rgba(255,255,255,0.2) 50%, rgba(255,255,255,0.6) 75%, rgba(255,255,255,0) 100%); background-size: 200% 100%; opacity: 0.6; animation: fog-flow 8s linear infinite; }
+        @keyframes fog-flow { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+        .effect-sandstorm { background-color: rgba(194, 120, 50, 0.2); background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.4'/%3E%3C/svg%3E"); mix-blend-mode: multiply; animation: sand-move 0.5s steps(4) infinite; }
+        @keyframes sand-move { 0% { transform: translate(0, 0); } 100% { transform: translate(-20px, -10px); } }
+        .effect-wind { background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.4) 50%, transparent 100%); background-size: 300px 2px; background-repeat: repeat-y; animation: wind-blow 0.5s linear infinite; opacity: 0.5; }
+        @keyframes wind-blow { from { background-position: -300px 0; } to { background-position: 100vw 0; } }
+        .effect-streetlights { background-image: radial-gradient(circle, rgba(255, 220, 100, 0.7) 4px, rgba(255, 160, 50, 0.2) 20px, transparent 40px), radial-gradient(circle, rgba(255, 220, 100, 0.7) 4px, rgba(255, 160, 50, 0.2) 20px, transparent 40px); background-position: 0 0, 60px 60px; background-size: 120px 120px; opacity: 0.8; }
+
+        #ui-panel { position: absolute; top: 20px; right: 20px; width: 360px; background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(5px); padding: 15px; border-radius: 12px; z-index: 1000; box-shadow: 0 10px 25px rgba(0,0,0,0.5); border: 1px solid rgba(255,255,255,0.1); color: white; max-height: 90vh; overflow-y: auto; display: flex; flex-direction: column; }
+        #ui-panel::-webkit-scrollbar { width: 6px; }
+        #ui-panel::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+        
+        /* Moon Icon (Sol Üst) */
+        #moon-icon { position: absolute; top: 80px; left: 20px; z-index: 950; font-size: 60px; color: #fefcd7; filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.8)); display: none; animation: pulse-moon 3s infinite alternate; }
+        @keyframes pulse-moon { from { opacity: 0.8; transform: scale(1); } to { opacity: 1; transform: scale(1.05); } }
+
+        /* Environment Info Panel */
+        #env-info-panel { position: absolute; top: 80px; left: 20px; width: 250px; background: rgba(255, 255, 255, 0.9); backdrop-filter: blur(3px); padding: 12px; border-radius: 8px; z-index: 1000; box-shadow: 0 4px 15px rgba(0,0,0,0.2); border-left: 5px solid #3b82f6; color: #1e293b; font-size: 0.85rem; pointer-events: none; }
+        #env-info-panel h3 { font-weight: bold; margin-bottom: 5px; font-size: 0.9rem; border-bottom: 1px solid #e2e8f0; padding-bottom: 3px; }
+        .env-item { margin-bottom: 3px; display: flex; align-items: center; }
+        .env-item i { width: 20px; color: #64748b; text-align: center; margin-right: 8px; }
+        .env-val { font-weight: 600; color: #334155; }
+        .vehicle-card { background: rgba(30, 41, 59, 0.6); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 10px; margin-bottom: 10px; position: relative; }
+        .section-title { font-size: 0.8rem; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; }
+        input, select { width: 100%; background: #0f172a; border: 1px solid #334155; color: white; padding: 6px; border-radius: 4px; font-size: 0.8rem; }
+        input:focus, select:focus { outline: none; border-color: #38bdf8; }
+        .env-select-group { margin-top: 15px; padding-top: 10px; border-top: 1px solid #334155; }
+        .env-label { font-size: 0.75rem; color: #94a3b8; margin-bottom: 2px; display: block; }
+        button { cursor: pointer; transition: all 0.2s; border: none; border-radius: 6px; }
+        .btn-add { width: 100%; padding: 10px; background: #334155; color: #e2e8f0; border: 1px dashed #64748b; font-weight: bold; margin-bottom: 5px; }
+        .btn-add:hover { background: #475569; color: white; border-color: #94a3b8; }
+        .btn-delete { position: absolute; top: 8px; right: 8px; background: transparent; color: #94a3b8; font-size: 0.9rem; padding: 4px; }
+        .btn-delete:hover { color: #ef4444; }
+        .btn-draw { width: 100%; padding: 8px; background: #1e293b; color: #cbd5e1; border: 1px solid #475569; font-size: 0.8rem; margin-top: 5px; display: flex; align-items: center; justify-content: center; gap: 6px; }
+        .btn-draw.active { background: #d97706; color: white; border-color: #f59e0b; animation: pulse-btn 1s infinite; }
+        .btn-draw.completed { background: #064e3b; border-color: #059669; color: #34d399; }
+        .btn-primary { background: #0ea5e9; color: white; padding: 12px; font-weight: bold; width: 100%; }
+        .btn-primary:hover { background: #0284c7; }
+        .btn-reset { background: #ef4444; color: white; padding: 8px; font-weight: bold; width: 100%; margin-top: 5px; }
+        .btn-reset:hover { background: #dc2626; }
+        .btn-road-marker { width: 100%; padding: 8px; margin-top: 5px; background: #4b5563; color: #e5e7eb; border: 1px solid #6b7280; font-size: 0.8rem; font-weight: bold; display: none; align-items: center; justify-content: center; gap: 6px; }
+        .btn-road-marker:hover { background: #374151; border-color: #9ca3af; }
+        .btn-road-marker.active { background: #ca8a04; color: white; border-color: #eab308; animation: pulse-btn 1s infinite; }
+        
+        /* Record Button */
+        .btn-record { background: #dc2626; color: white; padding: 12px; font-weight: bold; width: 100%; margin-top: 5px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+        .btn-record:hover { background: #b91c1c; }
+        .btn-record.recording { background: #fff; color: #dc2626; border: 2px solid #dc2626; animation: pulse-record 1s infinite; }
+        @keyframes pulse-record { 0% { opacity: 1; } 50% { opacity: 0.6; } 100% { opacity: 1; } }
+
+        @keyframes pulse-btn { 0% { opacity: 1; } 50% { opacity: 0.7; } 100% { opacity: 1; } }
+        .car-icon { text-align: center; transition: transform 0.1s linear; }
+        .car-body { display: inline-block; padding: 4px; border-radius: 4px; box-shadow: 0 2px 5px rgba(0,0,0,0.5); position: relative; }
+        .crash-marker { font-size: 50px; color: #ff4500; filter: drop-shadow(0 0 10px rgba(255, 0, 0, 0.8)); animation: pulse-crash 0.3s infinite alternate; }
+        @keyframes pulse-crash { from { transform: scale(1) rotate(0deg); opacity: 1; } to { transform: scale(1.3) rotate(10deg); opacity: 0.8; } }
+        .cursor-crosshair { cursor: crosshair !important; }
+        .road-marker-icon { text-align: center; font-size: 24px; filter: drop-shadow(0 2px 2px rgba(0,0,0,0.6)); }
+        #help-toast { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.8); color: white; padding: 10px 20px; border-radius: 30px; z-index: 2000; pointer-events: none; font-size: 0.9rem; display: none; border: 1px solid rgba(255,255,255,0.2); }
+    </style>
+</head>
+<body>
+
+    <div id="map"></div>
+    <div id="lighting-layer"></div>
+    <div id="weather-layer"></div>
+    <div id="help-toast"><i class="fa-solid fa-info-circle mr-2"></i> <span id="help-text">Bilgi</span></div>
+
+    <!-- Koordinat Paneli -->
+    <div id="coord-panel">
+        <input type="number" id="latInput" placeholder="Enlem (Lat)" step="any">
+        <input type="number" id="lngInput" placeholder="Boylam (Lng)" step="any">
+        <button onclick="goToCoordinates()"><i class="fa-solid fa-location-arrow"></i> Git</button>
+    </div>
+
+    <!-- Moon Icon -->
+    <div id="moon-icon">
+        <i class="fa-solid fa-moon"></i>
+    </div>
+
+    <!-- Modal -->
+    <div id="modal-overlay">
+        <div class="modal-box">
+            <h3 class="text-white text-lg font-bold mb-4 border-b border-gray-600 pb-2">Durma Sebebi?</h3>
+            <div class="flex flex-col gap-2">
+                <button onclick="selectWaitOption('normal')" class="bg-green-600 text-white px-4 py-3 rounded hover:bg-green-500 font-bold flex items-center justify-center">
+                    <i class="fa-solid fa-traffic-light mr-2"></i> Trafik Lambası (İhlal Yok)
+                </button>
+                <button onclick="selectWaitOption('violation')" class="bg-red-600 text-white px-4 py-3 rounded hover:bg-red-500 font-bold flex items-center justify-center">
+                    <i class="fa-solid fa-ban mr-2"></i> Trafik Lambası (İhlal Var)
+                </button>
+                <button onclick="closeModal()" class="text-gray-400 text-sm mt-2 hover:text-white">İptal / Sil</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="env-info-panel">
+        <h3><i class="fa-solid fa-layer-group mr-2"></i>Ortam Koşulları</h3>
+        <div class="env-item"><i class="fa-solid fa-cloud-sun"></i><span>Hava: <span id="disp-weather" class="env-val">Güneşli</span></span></div>
+        <div class="env-item"><i class="fa-solid fa-road"></i><span>Zemin: <span id="disp-road" class="env-val">Kuru</span></span></div>
+        <div class="env-item"><i class="fa-solid fa-lightbulb"></i><span>Aydınlatma: <span id="disp-light" class="env-val">Gündüz</span></span></div>
+    </div>
+
+    <div id="ui-panel">
+        <h1 class="text-lg font-bold mb-1 text-center text-white">Kaza Simülatörü</h1>
+        <p class="text-[10px] text-gray-400 text-center mb-3 border-b border-gray-700 pb-2">Araç ekleyin, rotasını çizin ve canlandırın.</p>
+        <div id="vehicle-list"></div>
+        <button class="btn-add" onclick="addVehicle()"><i class="fa-solid fa-plus mr-1"></i> Yeni Araç Ekle</button>
+        
+        <div class="env-select-group">
+            <div class="mb-2 flex items-center justify-between">
+               <label class="env-label cursor-pointer flex items-center select-none" style="color: #fff; font-weight: bold;">
+                   <input type="checkbox" id="showEffects" checked onchange="updateEnvironment()" class="w-4 h-4 mr-2 accent-blue-500">
+                   Görsel Efektleri Göster
+               </label>
+            </div>
+            <div class="mb-2">
+                <label class="env-label">Hava Durumu</label>
+                <select id="sel-weather" onchange="updateEnvironment()">
+                    <option value="Güneşli">Güneşli</option><option value="Gece açık hava">Gece açık hava</option><option value="Yağmur">Yağmur</option><option value="Kar">Kar</option><option value="Sis">Sis</option><option value="Rüzgarlı">Rüzgarlı</option><option value="Dolu">Dolu</option><option value="Kum fırtınası">Kum fırtınası</option>
+                </select>
+            </div>
+            <div class="mb-2">
+                <label class="env-label">Zemin Durumu</label>
+                <select id="sel-road" onchange="updateEnvironment()">
+                    <option value="Kuru">Kuru</option><option value="Islak">Islak</option><option value="Buz">Buz</option><option value="Çukur">Çukur</option><option value="Kasis">Kasis</option><option value="Metal yüzey">Metal yüzey</option><option value="Yağ">Yağ</option><option value="Mıcır">Mıcır</option><option value="Tramvay yolu">Tramvay yolu</option>
+                </select>
+                <button id="btn-road-marker" class="btn-road-marker" onclick="toggleRoadMarkerPlacement()">
+                    <i id="icon-road-marker" class="fa-solid fa-plus"></i> <span id="text-road-marker">İşaret Ekle</span>
+                </button>
+            </div>
+            <div class="mb-2">
+                <label class="env-label">Çevre Aydınlatma</label>
+                <select id="sel-light" onchange="updateEnvironment()">
+                    <option value="Gündüz">Gündüz</option><option value="Gece aydınlatma iyi">Gece aydınlatma iyi</option><option value="Gece aydınlatma kötü">Gece aydınlatma kötü</option><option value="Alacakaranlık">Alacakaranlık</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="mt-2 flex items-center px-1">
+            <input type="checkbox" id="forceCrash" checked class="w-4 h-4 mr-2 accent-blue-500" style="width:auto; margin-bottom:0;">
+            <label for="forceCrash" class="cursor-pointer select-none text-white text-xs">Kesişimlerde Otomatik Çarpıştır</label>
+        </div>
+
+        <div class="mt-3">
+            <button class="btn-primary" onclick="startSimulation()"><i class="fa-solid fa-play mr-2"></i> CANLANDIR</button>
+            <button id="btn-record" class="btn-record" onclick="toggleRecording()"><i class="fa-solid fa-video mr-2"></i> Kayıt Başlat</button>
+            <button class="btn-reset" onclick="resetSimulation()"><i class="fa-solid fa-rotate-right mr-2"></i> SIFIRLA</button>
+        </div>
+    </div>
+
+    <script>
+        let map, vehicles = [], nextVehicleId = 1;
+        let drawingState = null, tempPolyline = null;
+        let animationId, isSimulating = false;
+        let crashMarkers = [], scheduledCrashes = [];
+        let roadMarkers = [], placingRoadMarkerType = null;
+        
+        // Recording variables
+        let mediaRecorder;
+        let recordedChunks = [];
+        let isRecording = false;
+
+        const colorPalette = ['#ef4444', '#3b82f6', '#22c55e', '#eab308', '#a855f7', '#f97316', '#ec4899', '#06b6d4', '#6366f1'];
+
+        // Modal State
+        let pendingWaitSetup = null; 
+
+        function initMap() {
+            map = L.map('map', { zoomControl: false }).setView([41.0422, 29.0067], 18);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 22 }).addTo(map);
+            map.on('click', onMapClick);
+            map.on('mousemove', onMapMouseMove);
+            map.on('contextmenu', () => { if(drawingState) finishDrawing(); if(placingRoadMarkerType) toggleRoadMarkerPlacement(); });
+            addVehicle(); addVehicle(); updateEnvironment();
+        }
+
+        // --- RECORDING LOGIC ---
+        async function toggleRecording() {
+            const btn = document.getElementById('btn-record');
+            
+            if (!isRecording) {
+                try {
+                    const stream = await navigator.mediaDevices.getDisplayMedia({
+                        video: { mediaSource: "screen" },
+                        audio: false
+                    });
+                    
+                    mediaRecorder = new MediaRecorder(stream);
+                    recordedChunks = [];
+
+                    mediaRecorder.ondataavailable = function(e) {
+                        if (e.data.size > 0) {
+                            recordedChunks.push(e.data);
+                        }
+                    };
+
+                    mediaRecorder.onstop = function() {
+                        const blob = new Blob(recordedChunks, { type: "video/webm" });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.style.display = "none";
+                        a.href = url;
+                        a.download = "kaza_simulasyonu.webm";
+                        document.body.appendChild(a);
+                        a.click();
+                        window.URL.revokeObjectURL(url);
+                        
+                        // UI Reset
+                        isRecording = false;
+                        btn.innerHTML = `<i class="fa-solid fa-video mr-2"></i> Kayıt Başlat`;
+                        btn.classList.remove('recording');
+                    };
+
+                    mediaRecorder.start();
+                    isRecording = true;
+                    btn.innerHTML = `<i class="fa-solid fa-stop mr-2"></i> Kaydı Bitir`;
+                    btn.classList.add('recording');
+                    
+                    // Stop recording if user stops sharing via browser UI
+                    stream.getVideoTracks()[0].onended = () => {
+                        if (isRecording) toggleRecording();
+                    };
+
+                } catch (err) {
+                    console.error("Kayıt başlatılamadı: " + err);
+                    alert("Ekran kaydı başlatılamadı. Lütfen izinleri kontrol edin.");
+                }
+            } else {
+                if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                    mediaRecorder.stop();
+                    mediaRecorder.stream.getTracks().forEach(track => track.stop());
+                }
+            }
+        }
+
+        // --- COORDINATE NAVIGATION ---
+        function goToCoordinates() {
+            const lat = parseFloat(document.getElementById('latInput').value);
+            const lng = parseFloat(document.getElementById('lngInput').value);
+
+            if (!isNaN(lat) && !isNaN(lng)) {
+                map.setView([lat, lng], 18);
+                L.marker([lat, lng]).addTo(map)
+                    .bindPopup(`<b>Gidilen Konum</b><br>${lat}, ${lng}`).openPopup();
+            } else {
+                alert("Lütfen geçerli Enlem ve Boylam değerleri girin.");
+            }
+        }
+
+        // --- MODAL LOGIC ---
+        function openWaitModal(vId, pIdx, marker) {
+            if(isSimulating) return;
+            pendingWaitSetup = { vehicleId: vId, pointIndex: pIdx, marker: marker };
+            document.getElementById('modal-overlay').style.display = 'flex';
+        }
+
+        function closeModal() {
+            if (pendingWaitSetup) {
+                const v = vehicles.find(x => x.id === pendingWaitSetup.vehicleId);
+                if (v && v.waits[pendingWaitSetup.pointIndex]) {
+                    delete v.waits[pendingWaitSetup.pointIndex];
+                    pendingWaitSetup.marker.setIcon(L.divIcon({
+                        className: '', html: `<div class="wait-point-icon"><i class="fa-solid fa-stopwatch"></i></div>`,
+                        iconSize: [24, 24], iconAnchor: [12, 12]
+                    }));
+                }
+            }
+            document.getElementById('modal-overlay').style.display = 'none';
+            pendingWaitSetup = null;
+        }
+
+        function selectWaitOption(type) {
+            if (!pendingWaitSetup) return;
+            const v = vehicles.find(x => x.id === pendingWaitSetup.vehicleId);
+            if (!v) return;
+
+            const idx = pendingWaitSetup.pointIndex;
+            const marker = pendingWaitSetup.marker;
+
+            if (type === 'normal') {
+                v.waits[idx] = { type: 'normal', duration: 3 };
+                marker.setIcon(L.divIcon({
+                    className: '',
+                    html: `
+                    <div class="traffic-light-container traffic-light-red">
+                        <div class="t-light light-red"></div>
+                        <div class="t-light light-green"></div>
+                        <div class="wait-label">3sn</div>
+                    </div>`,
+                    iconSize: [20, 36], iconAnchor: [10, 18]
+                }));
+            } else {
+                v.waits[idx] = { type: 'violation', duration: 0 };
+                marker.setIcon(L.divIcon({
+                    className: '',
+                    html: `
+                    <div class="traffic-light-container traffic-light-red">
+                        <div class="t-light light-red"></div>
+                        <div class="t-light light-green"></div>
+                        <div class="wait-label violation-label">İHLAL</div>
+                    </div>`,
+                    iconSize: [20, 36], iconAnchor: [10, 18]
+                }));
+            }
+
+            document.getElementById('modal-overlay').style.display = 'none';
+            pendingWaitSetup = null;
+        }
+
+        // --- ENVIRONMENT ---
+        const roadMarkerConfig = {
+            'Islak': { icon: 'fa-water', color: '#3b82f6', label: 'Islak Zemin' },
+            'Buz': { icon: 'fa-snowflake', color: '#a5f3fc', label: 'Buzlanma' },
+            'Çukur': { icon: 'fa-circle-exclamation', color: '#78350f', label: 'Çukur' },
+            'Kasis': { icon: 'fa-triangle-exclamation', color: '#f59e0b', label: 'Kasis' },
+            'Metal yüzey': { icon: 'fa-layer-group', color: '#94a3b8', label: 'Metal Yüzey' },
+            'Yağ': { icon: 'fa-oil-can', color: '#000000', label: 'Yağ Döküntüsü' },
+            'Mıcır': { icon: 'fa-braille', color: '#4b5563', label: 'Mıcır' },
+            'Tramvay yolu': { icon: 'fa-train-tram', color: '#ef4444', label: 'Tramvay Yolu' }
+        };
+
+        function updateEnvironment() {
+            const weather = document.getElementById('sel-weather').value;
+            const road = document.getElementById('sel-road').value;
+            const light = document.getElementById('sel-light').value;
+            const showEffects = document.getElementById('showEffects').checked;
+
+            document.getElementById('disp-weather').innerText = weather;
+            document.getElementById('disp-road').innerText = road;
+            document.getElementById('disp-light').innerText = light;
+
+            const wLayer = document.getElementById('weather-layer');
+            const lLayer = document.getElementById('lighting-layer');
+            const moon = document.getElementById('moon-icon');
+            
+            // Reset
+            wLayer.className = ''; 
+            lLayer.className = '';
+            moon.style.display = 'none';
+            const mapEl = document.getElementById('map');
+            mapEl.style.filter = 'brightness(1)'; 
+
+            const btnMarker = document.getElementById('btn-road-marker');
+            if (roadMarkerConfig[road]) {
+                btnMarker.style.display = 'flex';
+                document.getElementById('text-road-marker').innerText = `${road} Ekle`;
+                document.getElementById('icon-road-marker').className = `fa-solid ${roadMarkerConfig[road].icon}`;
+            } else {
+                btnMarker.style.display = 'none';
+                placingRoadMarkerType = null;
+                document.getElementById('map').classList.remove('cursor-crosshair');
+            }
+
+            if (!showEffects) return; 
+
+            switch(weather) {
+                case 'Rüzgarlı': wLayer.classList.add('effect-wind'); break;
+                case 'Gece açık hava': moon.style.display = 'block'; break; // Moon visible
+                case 'Yağmur': wLayer.classList.add('effect-rain'); break;
+                case 'Dolu': wLayer.classList.add('effect-hail'); break;
+                case 'Sis': wLayer.classList.add('effect-fog'); break;
+                case 'Kum fırtınası': wLayer.classList.add('effect-sandstorm'); break;
+                case 'Kar': wLayer.classList.add('effect-snow'); break;
+            }
+            if (light === 'Gece aydınlatma iyi') { mapEl.style.filter = 'brightness(0.5) contrast(1.1)'; lLayer.classList.add('effect-streetlights'); }
+            else if (light === 'Gece aydınlatma kötü') { mapEl.style.filter = 'brightness(0.3) grayscale(0.2)'; }
+            else if (light === 'Alacakaranlık') { mapEl.style.filter = 'brightness(0.6) sepia(0.2)'; }
+        }
+
+        function toggleRoadMarkerPlacement() {
+            const roadType = document.getElementById('sel-road').value;
+            const btn = document.getElementById('btn-road-marker');
+            if (placingRoadMarkerType) {
+                placingRoadMarkerType = null; btn.classList.remove('active');
+                document.getElementById('map').classList.remove('cursor-crosshair'); hideToast();
+            } else {
+                placingRoadMarkerType = roadType; btn.classList.add('active');
+                document.getElementById('map').classList.add('cursor-crosshair');
+                showToast(`Haritaya tıklayıp ${roadType} ekleyin.`);
+            }
+        }
+
+        function onMapClick(e) {
+            if (placingRoadMarkerType) { createRoadMarker(e.latlng, placingRoadMarkerType); return; }
+            if (drawingState) { drawingState.points.push(e.latlng); updateDrawingVisuals(); }
+        }
+
+        function createRoadMarker(latlng, type) {
+            const config = roadMarkerConfig[type]; if (!config) return;
+            const icon = L.divIcon({
+                className: 'road-marker-container',
+                html: `<div style="display: flex; flex-direction: column; align-items: center; cursor: move;">
+                        <div class="road-marker-icon" style="color: ${config.color};"><i class="fa-solid ${config.icon}"></i></div>
+                        <div style="font-size: 10px; font-weight: bold; color: #fff; text-shadow: 0 0 3px #000; background: rgba(0,0,0,0.5); padding: 1px 4px; border-radius: 3px; margin-top: 2px; white-space: nowrap;">${config.label}</div>
+                       </div>`,
+                iconSize: [100, 50], iconAnchor: [50, 15]
+            });
+            const marker = L.marker(latlng, { icon: icon, draggable: true }).addTo(map);
+            marker.on('click', function() {
+                if (!isSimulating) { map.removeLayer(marker); const idx = roadMarkers.indexOf(marker); if (idx > -1) roadMarkers.splice(idx, 1); }
+            });
+            roadMarkers.push(marker);
+        }
+
+        // --- VEHICLE ---
+        function addVehicle() {
+            const id = nextVehicleId++;
+            let color = colorPalette[(id - 1) % colorPalette.length];
+            let type = 'car';
+            let isCourier = false;
+            
+            if (id === 1) {
+                color = '#6b21a8'; // Mor
+                type = 'motorcycle';
+                isCourier = true;
+            }
+
+            const vehicle = { id, color, type, speed: 60, points: [], polyline: null, marker: null, totalDistance: 0, waits: {}, waitMarkers: [], isCourier };
+            vehicles.push(vehicle);
+            renderVehicleCard(vehicle);
+        }
+
+        function removeVehicle(id) {
+            if (isSimulating) resetSimulation();
+            const index = vehicles.findIndex(v => v.id === id);
+            if (index === -1) return;
+            const v = vehicles[index];
+            if (v.marker) map.removeLayer(v.marker);
+            if (v.polyline) map.removeLayer(v.polyline);
+            v.waitMarkers.forEach(m => map.removeLayer(m));
+            if (drawingState && drawingState.vehicleId === id) finishDrawing();
+            vehicles.splice(index, 1);
+            const el = document.getElementById(`vehicle-card-${id}`);
+            if (el) el.remove();
+        }
+
+        function renderVehicleCard(v) {
+            const container = document.getElementById('vehicle-list');
+            const div = document.createElement('div');
+            div.className = 'vehicle-card';
+            div.id = `vehicle-card-${v.id}`;
+            div.style.borderLeft = `4px solid ${v.color}`;
+            div.innerHTML = `
+                <div class="section-title flex justify-between items-center" style="color: ${v.color}">
+                    <span>${v.isCourier ? '<i class="fa-solid fa-box mr-1"></i> Kurye (Araç A)' : 'Araç ' + v.id}</span> <span id="status-${v.id}" class="text-[10px] text-gray-500 font-normal normal-case">Rota Yok</span>
+                </div>
+                <button class="btn-delete" onclick="removeVehicle(${v.id})"><i class="fa-solid fa-trash"></i></button>
+                <div class="flex gap-2 mt-2">
+                    <div class="w-1/2"><input type="number" id="speed-${v.id}" value="${v.speed}" min="10" placeholder="Hız" onchange="updateVehicleData(${v.id})"></div>
+                    <div class="w-1/2"><select id="type-${v.id}" onchange="updateVehicleData(${v.id})">
+                        <option value="car" ${v.type === 'car' ? 'selected' : ''}>Araba</option>
+                        <option value="truck" ${v.type === 'truck' ? 'selected' : ''}>Kamyon</option>
+                        <option value="motorcycle" ${v.type === 'motorcycle' ? 'selected' : ''}>Motor</option>
+                        <option value="person" ${v.type === 'person' ? 'selected' : ''}>Yaya</option>
+                    </select></div>
+                </div>
+                <button id="btn-draw-${v.id}" class="btn-draw" onclick="toggleDrawing(${v.id})"><i class="fa-solid fa-bezier-curve"></i> Rota Çiz</button>
+            `;
+            container.appendChild(div);
+        }
+
+        function updateVehicleData(id) {
+            const v = vehicles.find(x => x.id === id); if (!v) return;
+            v.speed = parseFloat(document.getElementById(`speed-${id}`).value) || 50;
+            v.type = document.getElementById(`type-${id}`).value;
+            if (v.marker && !isSimulating && v.points.length > 1) {
+                const p1 = v.points[0], p2 = v.points[1];
+                const angle = calculateBearing(p1.lat, p1.lng, p2.lat, p2.lng);
+                v.marker.setIcon(createCarIcon(v.color, v.type, angle, v.isCourier));
+            }
+        }
+
+        function toggleDrawing(id) {
+            if (isSimulating) resetSimulation();
+            if (drawingState && drawingState.vehicleId === id) { finishDrawing(); return; }
+            if (drawingState) finishDrawing();
+            if (placingRoadMarkerType) toggleRoadMarkerPlacement();
+
+            const v = vehicles.find(x => x.id === id);
+            if (v.marker) map.removeLayer(v.marker);
+            if (v.polyline) map.removeLayer(v.polyline);
+            v.waitMarkers.forEach(m => map.removeLayer(m)); v.waitMarkers = []; v.waits = {};
+            v.points = []; v.totalDistance = 0;
+
+            const btn = document.getElementById(`btn-draw-${id}`);
+            btn.innerHTML = `<i class="fa-solid fa-check"></i> Tamamla`; btn.classList.add('active');
+            document.getElementById(`status-${id}`).innerText = "Çiziliyor..."; document.getElementById(`status-${id}`).className = "text-[10px] text-yellow-400";
+
+            drawingState = { vehicleId: id, points: [] };
+            document.getElementById('map').classList.add('cursor-crosshair');
+            showToast(`Araç ${id} rotasını çizin.`);
+        }
+
+        function onMapMouseMove(e) {
+            if (!drawingState || drawingState.points.length === 0) return;
+            const lastPoint = drawingState.points[drawingState.points.length - 1];
+            const v = vehicles.find(x => x.id === drawingState.vehicleId);
+            if (tempPolyline) map.removeLayer(tempPolyline);
+            tempPolyline = L.polyline([lastPoint, e.latlng], { color: v.color, weight: 2, dashArray: '5, 5', opacity: 0.6 }).addTo(map);
+        }
+
+        function updateDrawingVisuals() {
+            const v = vehicles.find(x => x.id === drawingState.vehicleId);
+            if (v.polyline) map.removeLayer(v.polyline);
+            if (drawingState.points.length > 0) {
+                v.polyline = L.polyline(drawingState.points, { color: v.color, weight: 4, opacity: 0.8, className: 'route-flow' }).addTo(map);
+            }
+        }
+
+        function finishDrawing() {
+            if (!drawingState) return;
+            const id = drawingState.vehicleId;
+            const v = vehicles.find(x => x.id === id);
+            
+            if (tempPolyline) { map.removeLayer(tempPolyline); tempPolyline = null; }
+            if (v.polyline) { map.removeLayer(v.polyline); v.polyline = null; }
+
+            if (drawingState.points.length < 2) {
+                document.getElementById(`btn-draw-${id}`).innerHTML = `<i class="fa-solid fa-bezier-curve"></i> Rota Çiz`;
+                document.getElementById(`btn-draw-${id}`).classList.remove('active');
+                document.getElementById(`status-${id}`).innerText = "Rota Yok"; document.getElementById(`status-${id}`).className = "text-[10px] text-gray-500";
+                v.points = [];
+            } else {
+                v.points = [...drawingState.points];
+                v.totalDistance = calculatePathLength(v.points);
+                const start = v.points[0], next = v.points[1];
+                const angle = calculateBearing(start.lat, start.lng, next.lat, next.lng);
+                if(v.marker) map.removeLayer(v.marker);
+                v.marker = L.marker(start, { icon: createCarIcon(v.color, v.type, angle, v.isCourier) }).addTo(map);
+                v.polyline = L.polyline(v.points, { color: v.color, weight: 5, opacity: 0.9, className: 'route-flow', lineCap: 'round' }).addTo(map);
+                v.polyline.bindTooltip(`Araç ${id} Rotası (${Math.round(v.totalDistance)}m)`, { sticky: true });
+
+                addWaitMarkers(v);
+
+                document.getElementById(`btn-draw-${id}`).innerHTML = `<i class="fa-solid fa-pencil"></i> Düzenle`;
+                document.getElementById(`btn-draw-${id}`).classList.remove('active'); document.getElementById(`btn-draw-${id}`).classList.add('completed');
+                document.getElementById(`status-${id}`).innerText = "Hazır"; document.getElementById(`status-${id}`).className = "text-[10px] text-green-400";
+            }
+            drawingState = null;
+            document.getElementById('map').classList.remove('cursor-crosshair');
+            hideToast();
+        }
+
+        function addWaitMarkers(vehicle) {
+            vehicle.waitMarkers.forEach(m => map.removeLayer(m));
+            vehicle.waitMarkers = [];
+            
+            for(let i = 0; i < vehicle.points.length - 1; i++) {
+                const pt = vehicle.points[i];
+                let iconHtml = `<div class="wait-point-icon"><i class="fa-solid fa-stopwatch"></i></div>`;
+                
+                if (vehicle.waits[i]) {
+                    const waitData = vehicle.waits[i];
+                    const labelClass = waitData.type === 'violation' ? 'violation-label' : '';
+                    const labelText = waitData.type === 'violation' ? 'İHLAL' : '3sn';
+                    iconHtml = `
+                        <div class="traffic-light-container traffic-light-red">
+                            <div class="t-light light-red"></div>
+                            <div class="t-light light-green"></div>
+                            <div class="wait-label ${labelClass}">${labelText}</div>
+                        </div>`;
+                }
+
+                const icon = L.divIcon({ className: '', html: iconHtml, iconSize: [20, 36], iconAnchor: [10, 18] });
+                const marker = L.marker(pt, { icon: icon, zIndexOffset: 10000 }).addTo(map);
+                marker.pointIndex = i; 
+
+                // Open Modal on click
+                marker.on('click', (e) => {
+                    L.DomEvent.stopPropagation(e); L.DomEvent.preventDefault(e);
+                    openWaitModal(vehicle.id, i, marker);
+                });
+                vehicle.waitMarkers.push(marker);
+            }
+        }
+
+        function startSimulation() {
+            if(drawingState) finishDrawing();
+            if(placingRoadMarkerType) toggleRoadMarkerPlacement();
+
+            const activeVehicles = vehicles.filter(v => v.points.length > 1);
+            if (activeVehicles.length === 0) { alert("Lütfen araç rotası çizin!"); return; }
+            if (isSimulating) resetSimulation();
+
+            const forceCrash = document.getElementById('forceCrash').checked;
+            let startDelays = {}; activeVehicles.forEach(v => startDelays[v.id] = 0); scheduledCrashes = [];
+
+            activeVehicles.forEach(v => {
+                v.timeline = [];
+                let currentTime = 0;
+                const speedMs = Math.max(v.speed, 1) / 3.6;
+                
+                // Check start wait
+                if (v.waits[0] && v.waits[0].type === 'normal') {
+                    const waitDur = v.waits[0].duration;
+                    const p0 = v.points[0]; const p1 = v.points[1];
+                    const angle = calculateBearing(p0.lat, p0.lng, p1.lat, p1.lng);
+                    v.timeline.push({ type: 'wait', start: currentTime, end: currentTime + waitDur, p: p0, angle: angle, pointIndex: 0 });
+                    currentTime += waitDur;
+                }
+
+                for(let i=0; i < v.points.length - 1; i++) {
+                    const p1 = v.points[i];
+                    const p2 = v.points[i+1];
+                    const dist = map.distance(p1, p2);
+                    const dur = dist / speedMs; 
+                    v.timeline.push({ type: 'move', start: currentTime, end: currentTime + dur, p1: p1, p2: p2 });
+                    currentTime += dur;
+                    
+                    if (v.waits[i+1] && v.waits[i+1].type === 'normal' && i < v.points.length - 2) {
+                        const waitDur = v.waits[i+1].duration;
+                        const pNext = v.points[i+2];
+                        const angle = calculateBearing(p2.lat, p2.lng, pNext.lat, pNext.lng);
+                        v.timeline.push({ type: 'wait', start: currentTime, end: currentTime + waitDur, p: p2, angle: angle, pointIndex: i+1 });
+                        currentTime += waitDur;
+                    }
+                }
+                v.totalDuration = currentTime;
+            });
+
+            if (forceCrash) {
+                for (let i = 0; i < activeVehicles.length; i++) {
+                    for (let j = i + 1; j < activeVehicles.length; j++) {
+                        const vA = activeVehicles[i], vB = activeVehicles[j];
+                        const intersectInfo = findIntersectionInTimelines(vA, vB);
+                        if (intersectInfo) {
+                            const tA = intersectInfo.timeA + startDelays[vA.id];
+                            const tB = intersectInfo.timeB + startDelays[vB.id];
+                            if (tA > tB) startDelays[vB.id] += (tA - tB); else startDelays[vA.id] += (tB - tA);
+                            scheduledCrashes.push({ time: Math.max(tA, tB), point: intersectInfo.point, triggered: false });
+                        }
+                    }
+                }
+            }
+
+            let maxTotalDuration = 0;
+            activeVehicles.forEach(v => {
+                const d = v.totalDuration * 1000 + startDelays[v.id];
+                if(d > maxTotalDuration) maxTotalDuration = d;
+            });
+
+            const startTime = performance.now(); isSimulating = true;
+            
+            activeVehicles.forEach(v => { 
+                if(v.polyline) v.polyline.setStyle({opacity: 0.3}); 
+                v.waitMarkers.forEach(m => {
+                    if (!v.waits[m.pointIndex]) m.setOpacity(0); 
+                });
+            });
+
+            function animate() {
+                if (!isSimulating) return;
+                const elapsed = performance.now() - startTime;
+                activeVehicles.forEach(v => {
+                    const localTime = (elapsed - startDelays[v.id]) / 1000;
+                    
+                    // Traffic Light Visual Logic
+                    v.waitMarkers.forEach(marker => {
+                        const pIdx = marker.pointIndex;
+                        if (!v.waits[pIdx]) return; 
+                        const waitData = v.waits[pIdx];
+                        if (waitData.type === 'normal') {
+                            const waitState = v.timeline.find(s => s.type === 'wait' && s.pointIndex === pIdx);
+                            if (waitState) {
+                                const el = marker.getElement();
+                                if (el && el.querySelector('.traffic-light-container')) {
+                                    const container = el.querySelector('.traffic-light-container');
+                                    if (localTime >= waitState.end) {
+                                        container.classList.remove('traffic-light-red');
+                                        container.classList.add('traffic-light-green');
+                                    } else {
+                                        container.classList.add('traffic-light-red');
+                                        container.classList.remove('traffic-light-green');
+                                    }
+                                }
+                            }
+                        } 
+                    });
+
+                    if (localTime >= 0) {
+                        const state = v.timeline.find(s => localTime >= s.start && localTime < s.end);
+                        if (state) {
+                            if (state.type === 'move') {
+                                const ratio = (localTime - state.start) / (state.end - state.start);
+                                const lat = state.p1.lat + (state.p2.lat - state.p1.lat) * ratio;
+                                const lng = state.p1.lng + (state.p2.lng - state.p1.lng) * ratio;
+                                const angle = calculateBearing(state.p1.lat, state.p1.lng, state.p2.lat, state.p2.lng);
+                                v.marker.setLatLng([lat, lng]);
+                                v.marker.setIcon(createCarIcon(v.color, v.type, angle, v.isCourier));
+                            } else if (state.type === 'wait') {
+                                v.marker.setLatLng(state.p);
+                                v.marker.setIcon(createCarIcon(v.color, v.type, state.angle, v.isCourier));
+                            }
+                            v.marker.setZIndexOffset(100);
+                        } else if (localTime >= v.totalDuration && v.points.length > 0) {
+                            const last = v.points[v.points.length-1];
+                            v.marker.setLatLng(last);
+                        }
+                    }
+                });
+                if (forceCrash) {
+                    scheduledCrashes.forEach(c => { if (!c.triggered && elapsed >= c.time) { triggerCrash(c.point); c.triggered = true; } });
+                } else { checkAllProximities(activeVehicles); }
+                if (elapsed < maxTotalDuration + 1000) animationId = requestAnimationFrame(animate); else isSimulating = false;
+            }
+            animationId = requestAnimationFrame(animate);
+        }
+
+        function findIntersectionInTimelines(vA, vB) {
+            for(let segA of vA.timeline) {
+                if(segA.type !== 'move') continue;
+                for(let segB of vB.timeline) {
+                    if(segB.type !== 'move') continue;
+                    const inter = checkIntersection(segA.p1, segA.p2, segB.p1, segB.p2);
+                    if (inter) {
+                        const distA_total = map.distance(segA.p1, segA.p2);
+                        const distA_part = map.distance(segA.p1, inter);
+                        const ratioA = distA_part / distA_total;
+                        const timeA = segA.start + (segA.end - segA.start) * ratioA;
+                        const distB_total = map.distance(segB.p1, segB.p2);
+                        const distB_part = map.distance(segB.p1, inter);
+                        const ratioB = distB_part / distB_total;
+                        const timeB = segB.start + (segB.end - segB.start) * ratioB;
+                        return { point: inter, timeA: timeA * 1000, timeB: timeB * 1000 };
+                    }
+                }
+            }
+            return null;
+        }
+
+        function checkAllProximities(list) {
+            for (let i = 0; i < list.length; i++) {
+                for (let j = i + 1; j < list.length; j++) {
+                    if (map.distance(list[i].marker.getLatLng(), list[j].marker.getLatLng()) < 4) {
+                        if (!crashMarkers.some(m => map.distance(m.getLatLng(), list[i].marker.getLatLng()) < 10)) 
+                            triggerCrash(list[i].marker.getLatLng());
+                    }
+                }
+            }
+        }
+
+        function resetSimulation() {
+            isSimulating = false; cancelAnimationFrame(animationId);
+            crashMarkers.forEach(m => map.removeLayer(m)); crashMarkers = []; scheduledCrashes = [];
+            vehicles.forEach(v => {
+                if (v.polyline) v.polyline.setStyle({opacity: 0.9});
+                v.waitMarkers.forEach(m => {
+                    m.setOpacity(1);
+                    const el = m.getElement();
+                    // Reset visual state to Red
+                    if(el && el.querySelector('.traffic-light-container')) {
+                        el.querySelector('.traffic-light-container').classList.add('traffic-light-red');
+                        el.querySelector('.traffic-light-container').classList.remove('traffic-light-green');
+                    }
+                });
+                if (v.points.length > 1) {
+                    const start = v.points[0], next = v.points[1];
+                    const angle = calculateBearing(start.lat, start.lng, next.lat, next.lng);
+                    v.marker.setLatLng(start); v.marker.setIcon(createCarIcon(v.color, v.type, angle, v.isCourier));
+                }
+            });
+        }
+
+        function calculatePathLength(points) { let d=0; for(let i=0; i<points.length-1; i++) d+=map.distance(points[i], points[i+1]); return d; }
+        function checkIntersection(p1, p2, p3, p4) {
+            const x1=p1.lng, y1=p1.lat, x2=p2.lng, y2=p2.lat, x3=p3.lng, y3=p3.lat, x4=p4.lng, y4=p4.lat;
+            const d = (y4-y3)*(x2-x1)-(x4-x3)*(y2-y1); if(d==0) return null;
+            const ua = ((x4-x3)*(y1-y3)-(y4-y3)*(x1-x3))/d; const ub = ((x2-x1)*(y1-y3)-(y2-y1)*(x1-x3))/d;
+            if(ua>=0 && ua<=1 && ub>=0 && ub<=1) return { lng: x1+ua*(x2-x1), lat: y1+ua*(y2-y1) };
+            return null;
+        }
+        function calculateBearing(lat1,lng1,lat2,lng2) {
+            const y = Math.sin(lng2-lng1)*Math.cos(lat2), x = Math.cos(lat1)*Math.sin(lat2)-Math.sin(lat1)*Math.cos(lat2)*Math.cos(lng2-lng1);
+            return (Math.atan2(y,x)*180/Math.PI)-90;
+        }
+        
+        function createCarIcon(c, t, r, isCourier = false) {
+            let i = 'fa-car-side', w = 40;
+            let iconColor = 'white';
+            let bodyColor = c;
+
+            if (t === 'truck') { i = 'fa-truck'; w = 50; } 
+            else if (t === 'motorcycle') { i = 'fa-motorcycle'; w = 30; } 
+            else if (t === 'person') { i = 'fa-person-walking'; w = 20; }
+
+            if (isCourier) {
+                bodyColor = '#7e22ce'; // Mor gövde
+                iconColor = '#facc15'; // Sarı ikon
+            }
+
+            return L.divIcon({ 
+                className: 'car-icon-container', 
+                html: `<div class="car-icon" style="transform: rotate(${r}deg);">
+                        <div class="car-body" style="background-color: ${bodyColor}; color: ${iconColor}; width:${w}px; border-radius:4px; padding:2px; border: 1px solid ${isCourier ? '#facc15' : 'transparent'}">
+                            <i class="fa-solid ${i}"></i>
+                            ${isCourier ? '<i class="fa-solid fa-box" style="font-size:10px; position:absolute; top:-5px; right:-5px; color:#facc15; background:#7e22ce; border-radius:2px; padding:1px;"></i>' : ''} 
+                        </div>
+                       </div>`, 
+                iconSize: [60, 60], iconAnchor: [30, 30] 
+            });
+        }
+
+        function triggerCrash(pos) {
+            const m = L.marker(pos, { icon: L.divIcon({ className: 'crash-container', html: '<div class="crash-marker"><i class="fa-solid fa-burst"></i></div>', iconSize: [80, 80], iconAnchor: [40, 40] }), zIndexOffset: 2000 }).addTo(map);
+            crashMarkers.push(m);
+        }
+        function showToast(msg) { document.getElementById('help-toast').style.display='block'; document.getElementById('help-text').innerText=msg; }
+        function hideToast() { document.getElementById('help-toast').style.display='none'; }
+
+        initMap();
+    </script>
+</body>
+</html>
