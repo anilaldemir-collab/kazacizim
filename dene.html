@@ -1,0 +1,743 @@
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kaza Yeri İnceleme Aracı - Rapor Dosyası</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Leaflet CSS (Harita) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <!-- React ve ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <!-- Lucide Icons (Global Paket) -->
+    <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+    
+    <style>
+        body { margin: 0; padding: 0; overflow: hidden; background-color: #f1f5f9; }
+        canvas { touch-action: none; }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+        .modal-overlay { background-color: rgba(15, 23, 42, 0.8); backdrop-filter: blur(4px); }
+        .help-step { display: flex; gap: 12px; margin-bottom: 20px; align-items: flex-start; }
+        .help-icon { min-width: 40px; height: 40px; background: #e0f2fe; color: #0369a1; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+        .help-content h4 { font-weight: bold; color: #0f172a; margin-bottom: 4px; }
+        .help-content p { font-size: 0.85rem; color: #475569; line-height: 1.4; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useRef, useEffect } = React;
+
+        // --- İKON BİLEŞENİ ---
+        const Icon = ({ name, size = 16, className = "" }) => {
+            const ref = useRef(null);
+            useEffect(() => {
+                if (window.lucide && window.lucide.icons && window.lucide.createElement && ref.current) {
+                    const iconName = name.split('-').map(part => part.charAt(0).toUpperCase() + part.slice(1)).join('');
+                    const iconDef = window.lucide.icons[iconName];
+                    if (iconDef) {
+                        const svgElement = window.lucide.createElement(iconDef);
+                        svgElement.setAttribute('width', size);
+                        svgElement.setAttribute('height', size);
+                        if (className) svgElement.setAttribute('class', className);
+                        ref.current.innerHTML = '';
+                        ref.current.appendChild(svgElement);
+                    }
+                }
+            }, [name, size, className]);
+            return <span ref={ref} className="inline-flex items-center justify-center" style={{ width: size, height: size }}></span>;
+        };
+
+        // --- YARDIMCI BİLEŞEN: BUTON ELEMENTİ (GLOBAL) ---
+        const ButtonEl = ({onClick, icon, label, color="text-slate-700", bg="hover:bg-gray-50"}) => (
+            <button onClick={onClick} className={`p-1 border rounded flex flex-col items-center justify-center ${bg}`}>
+                <Icon name={icon} size={16} className={color}/>
+                {label && <span className="text-[8px] mt-1">{label}</span>}
+            </button>
+        );
+
+        // --- 3D ARAÇ ÇİZİM YARDIMCILARI ---
+        const adjustColor = (color, amount) => {
+            return '#' + color.replace(/^#/, '').replace(/../g, color => ('0'+Math.min(255, Math.max(0, parseInt(color, 16) + amount)).toString(16)).substr(-2));
+        }
+
+        function roundRect(ctx, x, y, width, height, radius) {
+            ctx.beginPath();
+            ctx.moveTo(x + radius, y);
+            ctx.lineTo(x + width - radius, y);
+            ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+            ctx.lineTo(x + width, y + height - radius);
+            ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+            ctx.lineTo(x + radius, y + height);
+            ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+            ctx.lineTo(x, y + radius);
+            ctx.quadraticCurveTo(x, y, x + radius, y);
+            ctx.closePath();
+        }
+
+        const draw3DCar = (ctx, w, h, color) => {
+            ctx.shadowColor = 'rgba(0,0,0,0.4)'; ctx.shadowBlur = 15; ctx.shadowOffsetX = 5; ctx.shadowOffsetY = 5;
+            ctx.fillStyle = color; roundRect(ctx, -w/2, -h/2, w, h, 8); ctx.fill();
+            ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetX = 0; ctx.shadowOffsetY = 0;
+            const roofW = w * 0.85; const roofH = h * 0.5;
+            ctx.fillStyle = '#94a3b8'; ctx.beginPath(); ctx.moveTo(-w/2 + 4, -h/2 + 10); ctx.lineTo(w/2 - 4, -h/2 + 10); ctx.lineTo(roofW/2, -roofH/2); ctx.lineTo(-roofW/2, -roofH/2); ctx.fill();
+            ctx.beginPath(); ctx.moveTo(-roofW/2, roofH/2); ctx.lineTo(roofW/2, roofH/2); ctx.lineTo(w/2 - 4, h/2 - 10); ctx.lineTo(-w/2 + 4, h/2 - 10); ctx.fill();
+            try { ctx.fillStyle = adjustColor(color, 40); } catch(e) { ctx.fillStyle = color; } roundRect(ctx, -roofW/2, -roofH/2, roofW, roofH, 5); ctx.fill(); ctx.strokeStyle = 'rgba(0,0,0,0.1)'; ctx.lineWidth = 1; ctx.stroke();
+            ctx.fillStyle = '#fef08a'; ctx.beginPath(); ctx.arc(-w/2 + 6, -h/2 + 2, 3, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(w/2 - 6, -h/2 + 2, 3, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = '#ef4444'; ctx.fillRect(-w/2 + 4, h/2 - 3, 8, 3); ctx.fillRect(w/2 - 12, h/2 - 3, 8, 3);
+        };
+
+        const draw3DBus = (ctx, w, h, color) => {
+            ctx.shadowColor = 'rgba(0,0,0,0.4)'; ctx.shadowBlur = 15; ctx.shadowOffsetX = 5; ctx.shadowOffsetY = 5;
+            ctx.fillStyle = color; roundRect(ctx, -w/2, -h/2, w, h, 6); ctx.fill(); ctx.shadowColor = 'transparent';
+            ctx.fillStyle = '#94a3b8'; ctx.fillRect(-w/2 + 2, -h/2 + 2, w - 4, h * 0.15);
+            try { ctx.fillStyle = adjustColor(color, 20); } catch(e) { ctx.fillStyle = '#e2e8f0'; } roundRect(ctx, -w/2 + 3, -h/2 + h*0.15 + 2, w - 6, h * 0.8 - 4, 2); ctx.fill();
+            ctx.fillStyle = 'rgba(0,0,0,0.1)'; ctx.beginPath(); ctx.arc(0, -h/4, 6, 0, Math.PI*2); ctx.fill(); ctx.beginPath(); ctx.arc(0, h/4, 6, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = '#333'; ctx.fillRect(-w/2 - 2, -h/2 + 10, 2, 8); ctx.fillRect(w/2, -h/2 + 10, 2, 8);
+        };
+
+        const draw3DTruck = (ctx, w, h, color) => {
+            const cabH = h * 0.25; ctx.shadowColor = 'rgba(0,0,0,0.4)'; ctx.shadowBlur = 10; ctx.shadowOffsetX = 3; ctx.shadowOffsetY = 3;
+            ctx.fillStyle = color; roundRect(ctx, -w/2, -h/2, w, cabH, 4); ctx.fill();
+            ctx.fillStyle = '#94a3b8'; ctx.fillRect(-w/2 + 3, -h/2 + 5, w - 6, 10);
+            const trailerH = h * 0.7; const trailerW = w + 2; const gap = h * 0.05;
+            ctx.fillStyle = '#e2e8f0'; roundRect(ctx, -trailerW/2, -h/2 + cabH + gap, trailerW, trailerH, 2); ctx.fill();
+            ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, -h/2 + cabH + gap); ctx.lineTo(0, h/2); ctx.stroke(); ctx.beginPath(); ctx.moveTo(-trailerW/2, 0); ctx.lineTo(trailerW/2, 0); ctx.stroke();
+            ctx.shadowColor = 'transparent';
+        };
+
+        // --- ANA UYGULAMA ---
+        const MapAccidentSketch = () => {
+            const savedData = window.__ACCIDENT_DATA__ || {};
+            const isViewOnly = savedData.isViewOnly || false;
+
+            const [coords, setCoords] = useState(savedData.coords || { lat: 41.077139, lng: 29.030945 });
+            const [inputCoords, setInputCoords] = useState({ lat: String(coords.lat), lng: String(coords.lng) });
+            const [mapLoaded, setMapLoaded] = useState(false);
+            const [isMapLocked, setIsMapLocked] = useState(false);
+            const mapInstanceRef = useRef(null);
+            const mapContainerRef = useRef(null);
+            const canvasRef = useRef(null);
+            const markerRef = useRef(null);
+            const mousePosRef = useRef(null); 
+            
+            const [elements, setElements] = useState(savedData.elements || []);
+            const [selectedId, setSelectedId] = useState(null);
+            const [mode, setMode] = useState('pan'); 
+            const [drawingColor, setDrawingColor] = useState('#ef4444');
+            const [drawingWidth, setDrawingWidth] = useState(5);
+            const [dragStart, setDragStart] = useState(null);
+            const [action, setAction] = useState('none');
+            const [screenshotMode, setScreenshotMode] = useState(false);
+            const [openMenu, setOpenMenu] = useState('vehicles'); 
+            const [courierImage, setCourierImage] = useState(null);
+            const [environment, setEnvironment] = useState(savedData.environment || { lighting: '', weather: '' });
+            
+            const [activeRouteId, setActiveRouteId] = useState(null);
+            const [canvasSize, setCanvasSize] = useState({ width: window.innerWidth, height: window.innerHeight });
+
+            // Sokak Görünümü için State'ler
+            const [streetViewMode, setStreetViewMode] = useState(savedData.streetViewMode || 'image'); 
+            const [apiKey, setApiKey] = useState(savedData.apiKey || localStorage.getItem('google_maps_key') || '');
+            const [tempKey, setTempKey] = useState('');
+
+            // Analiz ve Yardım Raporu State'leri
+            const [analysisReport, setAnalysisReport] = useState(null);
+            const [isAnalyzing, setIsAnalyzing] = useState(false);
+            const [showHelp, setShowHelp] = useState(false);
+
+            // --- İLK KURULUM (HARİTAYI BAŞLATMAK İÇİN KRİTİK) ---
+            useEffect(() => {
+                setMapLoaded(true);
+                const img = new Image();
+                img.src = 'Screenshot_2025-01-04_at_22.24.03-removebg-preview.png';
+                img.onload = () => setCourierImage(img);
+            }, []);
+
+            // --- YARDIMCI BİLEŞEN: MENÜ ÖĞESİ (İÇ) ---
+            const MenuItem = ({ id, title, icon: IconName, children }) => (
+                <div className="border-b last:border-0">
+                    <button onClick={() => setOpenMenu(openMenu === id ? null : id)} className="w-full flex items-center justify-between p-3 bg-gray-50 hover:bg-gray-100 transition text-left">
+                        <div className="flex items-center gap-2 font-semibold text-sm text-slate-700"><Icon name={IconName} size={16}/> {title}</div>
+                        {openMenu === id ? <Icon name="chevron-down" size={14}/> : <Icon name="chevron-right" size={14}/>}
+                    </button>
+                    {openMenu === id && <div className="p-2 bg-white grid grid-cols-4 gap-2 animate-in slide-in-from-top-1">{children}</div>}
+                </div>
+            );
+
+            const handleZoomIn = () => {
+                if (mapInstanceRef.current) mapInstanceRef.current.zoomIn();
+            };
+            const handleZoomOut = () => {
+                if (mapInstanceRef.current) mapInstanceRef.current.zoomOut();
+            };
+
+            const saveApiKey = () => {
+                if(tempKey.trim()) {
+                    setApiKey(tempKey.trim());
+                    localStorage.setItem('google_maps_key', tempKey.trim());
+                }
+            };
+
+            const clearApiKey = () => {
+                setApiKey('');
+                localStorage.removeItem('google_maps_key');
+            };
+
+            // --- LİNK VE KOORDİNAT PARSELAYICI ---
+            const handleSmartLocationSearch = () => {
+                const input = inputCoords.lat.trim(); // Genelde ilk kutuya yapıştırılır
+                
+                // 1. Google Maps URL'inden koordinat çıkarma (örn: .../@41.07,29.03...)
+                const urlCoordsMatch = input.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+                
+                // 2. Virgülle ayrılmış koordinat (örn: 41.07, 29.03)
+                const commaCoordsMatch = input.match(/(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/);
+
+                if (urlCoordsMatch) {
+                    const lat = parseFloat(urlCoordsMatch[1]);
+                    const lng = parseFloat(urlCoordsMatch[2]);
+                    setCoords({ lat, lng });
+                    setInputCoords({ lat: String(lat), lng: String(lng) });
+                } else if (commaCoordsMatch) {
+                    const lat = parseFloat(commaCoordsMatch[1]);
+                    const lng = parseFloat(commaCoordsMatch[2]);
+                    setCoords({ lat, lng });
+                    setInputCoords({ lat: String(lat), lng: String(lng) });
+                } else {
+                    // Eğer link ise ama koordinat içermiyorsa (kısa link) uyarı ver
+                    if (input.includes('goo.gl')) {
+                        setAnalysisReport("⚠️ Kısa linkler (maps.app.goo.gl) güvenlik nedeniyle doğrudan çözülemez. Lütfen linki tarayıcıda açıp adres çubuğundaki uzun linki buraya yapıştırın.");
+                    } else {
+                        // Klasik buton işlevi (ikinci kutu ile birlikte)
+                        setCoords({lat: parseFloat(inputCoords.lat), lng: parseFloat(inputCoords.lng)});
+                    }
+                }
+            };
+
+            // --- GEOMETRİK HESAPLAMA YARDIMCILARI ---
+            const toRad = (deg) => deg * Math.PI / 180;
+            const toDeg = (rad) => rad * 180 / Math.PI;
+
+            const calculateBearing = (lat1, lon1, lat2, lon2) => {
+                const y = Math.sin(toRad(lon2 - lon1)) * Math.cos(toRad(lat2));
+                const x = Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+                        Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(toRad(lon2 - lon1));
+                const brng = toDeg(Math.atan2(y, x));
+                return (brng + 360) % 360;
+            };
+
+            const angleDifference = (a1, a2) => {
+                let diff = Math.abs(a1 - a2) % 360;
+                return diff > 180 ? 360 - diff : diff;
+            };
+
+            const getDirectionFromRotation = (rotation) => {
+                const normalized = (rotation % 360 + 360) % 360;
+                if (normalized >= 315 || normalized < 45) return "Kuzey";
+                if (normalized >= 45 && normalized < 135) return "Doğu";
+                if (normalized >= 135 && normalized < 225) return "Güney";
+                if (normalized >= 225 && normalized < 315) return "Batı";
+                return "Bilinmeyen";
+            };
+
+            const determineCollisionType = (v1, v2, crashPoint = null) => {
+                if (crashPoint) {
+                    const angle1 = calculateBearing(v1.lat, v1.lng, crashPoint.lat, crashPoint.lng);
+                    const angle2 = calculateBearing(v2.lat, v2.lng, crashPoint.lat, crashPoint.lng);
+                    const diff = angleDifference(angle1, angle2);
+                    if (diff >= 150) return "Kafa kafaya çarpışma (Burun buruna)";
+                    if (diff >= 45 && diff < 150) return "Yandan/Dik açılı çarpışma";
+                    if (diff < 45) return "Arkadan çarpma veya Yanal Sürtünme";
+                }
+                const diff = Math.abs(v1.rotation - v2.rotation) % 360;
+                const normalizedDiff = diff > 180 ? 360 - diff : diff;
+                if (normalizedDiff < 45) return "Arkadan çarpma (Tahmini)";
+                if (normalizedDiff > 135) return "Kafa kafaya çarpışma (Tahmini)";
+                return "Yandan/Dik açılı çarpışma (Tahmini)";
+            };
+
+            const getForwardVector = (rotation) => {
+                const rad = (rotation * Math.PI) / 180;
+                return { x: Math.sin(rad), y: Math.cos(rad) }; 
+            };
+
+            const simulateNewsData = (roadName, riskFactors) => {
+                let baseCount = 0;
+                if (roadName.includes("Caddesi") || roadName.includes("Bulvarı")) baseCount += 5;
+                if (roadName.includes("Yolu") || roadName.includes("Otoyolu")) baseCount += 10;
+                if (riskFactors.includes("TRAFİK IŞIKLARI")) baseCount += 3;
+                const total = Math.max(0, baseCount + Math.floor(Math.random() * 5) - 2);
+                const moto = Math.round(total * 0.3);
+                const car = total - moto;
+                return { total, moto, car };
+            };
+
+            // --- ANALİZ MOTORU ---
+            const generateAccidentReport = async () => {
+                setIsAnalyzing(true);
+                setAnalysisReport(null);
+
+                let addressInfo = "Bilinmeyen Konum";
+                let fullAddressForSearch = "";
+                let roadAttributes = [];
+                let newsData = null;
+                let waysData = []; 
+
+                try {
+                    const overpassQuery = `[out:json][timeout:10];(way(around:50,${coords.lat},${coords.lng})["highway"];node(around:50,${coords.lat},${coords.lng})["highway"="traffic_signals"];);out geom;`;
+                    const encodedOverpassQuery = encodeURIComponent(overpassQuery);
+
+                    const [nominatimRes, overpassRes] = await Promise.all([
+                        fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}&zoom=18&addressdetails=1`, {
+                            headers: { 'User-Agent': 'AccidentSketchApp/1.0' }
+                        }),
+                        fetch(`https://overpass-api.de/api/interpreter?data=${encodedOverpassQuery}`)
+                    ]);
+
+                    if (!nominatimRes.ok) throw new Error("Nominatim API Hatası");
+                    const addrData = await nominatimRes.json();
+                    
+                    // --- DÜZELTME: Detaylı adres verisi ---
+                    const road = addrData.address?.road || "";
+                    const suburb = addrData.address?.suburb || addrData.address?.neighbourhood || "";
+                    const district = addrData.address?.district || addrData.address?.town || addrData.address?.city_district || "";
+                    const city = addrData.address?.province || addrData.address?.state || addrData.address?.city || "";
+                    
+                    addressInfo = (road ? road + ", " : "") + (suburb ? suburb + ", " : "") + (district ? district + ", " : "") + city;
+                    if(addressInfo === "" || addressInfo === ", ") addressInfo = "Belirlenemeyen Konum";
+                    
+                    // --- DÜZELTME: Arama için tam adres dizgesi ---
+                    fullAddressForSearch = (road ? road + " " : "") + (suburb ? suburb + " " : "") + (district ? district + " " : "") + city;
+
+                    try {
+                        if (!overpassRes.ok) throw new Error("Overpass API Hatası");
+                        const roadData = await overpassRes.json();
+                        
+                        if (roadData.elements) {
+                            waysData = roadData.elements.filter(e => e.type === 'way');
+                            const nodes = roadData.elements.filter(e => e.type === 'node');
+
+                            const isOneWay = waysData.some(w => w.tags?.oneway === 'yes' || w.tags?.oneway === '-1');
+                            if (isOneWay) roadAttributes.push("⚠️ Harita verilerine göre olay yerindeki yollardan en az biri **TEK YÖNLÜ**dür.");
+
+                            const hasSignals = nodes.some(n => n.tags?.highway === 'traffic_signals') || waysData.some(w => w.tags?.highway === 'traffic_signals');
+                            if (hasSignals) roadAttributes.push("🚦 Bölgede **TRAFİK IŞIKLARI (Sinyalizasyon)** bulunduğu tespit edilmiştir.");
+
+                            const speedLimit = waysData.find(w => w.tags?.maxspeed)?.tags?.maxspeed;
+                            if (speedLimit) roadAttributes.push(`⛔ Bölgede hız limiti tabelası (**${speedLimit} km/s**) kaydı bulunmaktadır.`);
+                        }
+                    } catch (opError) {
+                        console.warn("Yol verileri alınamadı:", opError);
+                    }
+
+                    newsData = simulateNewsData(road, roadAttributes.join(" "));
+
+                } catch (error) {
+                    console.error("Veri alınamadı:", error);
+                    addressInfo = "Konum bilgisi alınamadı (Ağ Hatası)";
+                }
+
+                const vehicles = elements.filter(el => ['car', 'bus', 'truck', 'moto', 'bicycle'].includes(el.type));
+                const signs = elements.filter(el => ['traffic_sign', 'signal'].includes(el.type));
+                const defects = elements.filter(el => el.type === 'road_defect');
+                const crashPoints = elements.filter(el => el.type === 'sign' && el.subType === 'crash_point');
+                const routes = elements.filter(el => el.type === 'route');
+                
+                let report = [];
+                let faultAssessment = []; 
+                let recommendations = [];
+
+                report.push(`📄 **TAHMİNİ KAZA SENARYOSU**`);
+                report.push(`📍 **Olay Yeri:** ${addressInfo}`);
+                report.push(`🕒 **Zaman/Çevre:** ${environment.lighting || 'Belirtilmemiş'} aydınlatma, ${environment.weather || 'Belirtilmemiş'} hava koşulları.`);
+                
+                if (roadAttributes.length > 0) {
+                    report.push("");
+                    report.push(`\🛣️ **Yol ve Trafik Altyapısı:**`);
+                    roadAttributes.forEach(attr => report.push(attr));
+                }
+
+                report.push("------------------------------------------------");
+
+                if (vehicles.length === 0) {
+                    report.push("⚠️ Krokide herhangi bir araç bulunamadı.");
+                } else {
+                    vehicles.forEach((v, index) => {
+                        const vName = `${v.color === '#ef4444' ? 'Kırmızı' : v.color === '#3b82f6' ? 'Mavi' : 'Renkli'} ${getVehicleName(v.type)}`;
+                        let movementBearing = v.rotation;
+                        let hasRoute = false;
+                        const associatedRoute = routes.find(r => {
+                            if (r.points && r.points.length > 1) {
+                                const startPoint = r.points[0];
+                                const dist = Math.hypot(startPoint.lat - v.lat, startPoint.lng - v.lng);
+                                return dist < 0.0002;
+                            }
+                            return false;
+                        });
+                        if (associatedRoute) {
+                            hasRoute = true;
+                            movementBearing = calculateBearing(
+                                associatedRoute.points[0].lat, associatedRoute.points[0].lng,
+                                associatedRoute.points[1].lat, associatedRoute.points[1].lng
+                            );
+                        }
+                        const direction = getDirectionFromRotation(movementBearing);
+                        let movementText = `**Araç ${index + 1} (${vName})**: ${direction} yönüne doğru ${hasRoute ? '(çizilen rotaya göre) ' : ''}seyir halindedir.`;
+                        report.push(movementText);
+                    });
+
+                    if (vehicles.length >= 2) {
+                        const crashPoint = crashPoints.length > 0 ? crashPoints[0] : null;
+                        const collisionType = determineCollisionType(vehicles[0], vehicles[1], crashPoint);
+                        report.push("");
+                        report.push(`💥 **Oluş Şekli Tahmini:**`);
+                        report.push(`Tespit edilen çarpışma tipi: **${collisionType}**.`);
+                    }
+                }
+
+                // HABER ANALİZİ (İl/İlçe destekli)
+                report.push("------------------------------------------------");
+                report.push(`🗞️ **İNTERNET KAZA HABERLERİ TARAMASI (SİMÜLASYON)**`);
+                if (newsData) {
+                    report.push(`**Aranan Bölge:** ${fullAddressForSearch}`);
+                    report.push(`**Tahmini Haber Sayısı:** ${newsData.total}`);
+                    report.push(`   - Araç Kazası: ${newsData.car}`);
+                    report.push(`   - Motosiklet Kazası: ${newsData.moto}`);
+                }
+                
+                const searchQuery = encodeURIComponent(`${fullAddressForSearch} kaza haberleri`);
+                report.push("");
+                report.push(`🔗 **[Google'da Gerçek Kaza Haberlerini Ara](https://www.google.com/search?q=${searchQuery})**`);
+
+                report.push("------------------------------------------------");
+                report.push("ℹ️ *Bu rapor, krokideki araç konumları ve harita verilerine dayalı yapay zeka tahminidir.*");
+
+                setAnalysisReport(report.join("\n"));
+                setIsAnalyzing(false);
+            };
+
+            const getVehicleName = (type) => {
+                const types = { 'car': 'Otomobil', 'bus': 'Otobüs', 'truck': 'Kamyon', 'moto': 'Motosiklet', 'bicycle': 'Bisiklet' };
+                return types[type] || 'Araç';
+            };
+
+            const downloadAsHtml = () => {
+                const currentState = { coords, elements, environment, streetViewMode, apiKey, isViewOnly: true };
+                const docClone = document.documentElement.cloneNode(true);
+                const rootDiv = docClone.querySelector('#root');
+                if (rootDiv) rootDiv.innerHTML = ''; 
+                const dataScript = document.createElement('script');
+                dataScript.id = 'accident-data';
+                dataScript.text = `window.__ACCIDENT_DATA__ = ${JSON.stringify(currentState)};`;
+                docClone.querySelector('body').appendChild(dataScript);
+                const htmlContent = `<!DOCTYPE html>\n${docClone.outerHTML}`;
+                const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = `Kaza_Raporu.html`;
+                a.click();
+            };
+
+            const stateRef = useRef({ elements, selectedId, screenshotMode, courierImage, activeRouteId, mode });
+            useEffect(() => { stateRef.current = { elements, selectedId, screenshotMode, courierImage, activeRouteId, mode }; }, [elements, selectedId, screenshotMode, courierImage, activeRouteId, mode]);
+
+            useEffect(() => {
+                const handleResize = () => {
+                    setCanvasSize({ width: window.innerWidth, height: window.innerHeight });
+                    if (mapInstanceRef.current) mapInstanceRef.current.invalidateSize();
+                };
+                window.addEventListener('resize', handleResize);
+                return () => window.removeEventListener('resize', handleResize);
+            }, []);
+
+            useEffect(() => {
+                if (mapLoaded && mapContainerRef.current && !mapInstanceRef.current && window.L) {
+                    const map = window.L.map(mapContainerRef.current, { zoomControl: false }).setView([coords.lat, coords.lng], 18);
+                    window.L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OSM', maxZoom: 21 }).addTo(map);
+                    mapInstanceRef.current = map;
+                    
+                    // --- DÜZELTME: Pin artık sabit (draggable: false) ---
+                    markerRef.current = window.L.marker([coords.lat, coords.lng], { draggable: false }).addTo(map);
+
+                    setTimeout(() => map.invalidateSize(), 200);
+                } else if (mapInstanceRef.current) {
+                    mapInstanceRef.current.setView([coords.lat, coords.lng]);
+                    if (markerRef.current) markerRef.current.setLatLng([coords.lat, coords.lng]);
+                }
+            }, [mapLoaded, coords]);
+
+            const changeMode = (newMode) => {
+                if (isViewOnly) return; 
+                setMode(newMode);
+                setIsMapLocked(newMode !== 'pan');
+                if (newMode !== 'route' && activeRouteId) setActiveRouteId(null);
+            };
+
+            const addElement = (type, subType = null, label = null) => {
+                if (isViewOnly) return; 
+                setIsMapLocked(true);
+                const center = mapInstanceRef.current.getCenter();
+                const id = Date.now().toString();
+                let newElement = { 
+                    id, type, subType, 
+                    lat: center.lat, lng: center.lng, 
+                    rotation: 0, scale: 1, zIndex: 10, 
+                    color: '#3b82f6', text: type === 'text' ? 'Not...' : (label || ''), speed: 0, crashed: false 
+                };
+                
+                if (type === 'car') { newElement.width = 40; newElement.height = 80; newElement.color = subType === 'red' ? '#ef4444' : '#3b82f6'; }
+                else if (type === 'bus') { newElement.width = 55; newElement.height = 160; }
+                else if (type === 'truck') { newElement.width = 55; newElement.height = 140; }
+                else if (type === 'moto') { newElement.width = 30; newElement.height = 60; }
+                else if (type === 'bicycle') { newElement.width = 15; newElement.height = 45; }
+                else if (type === 'pedestrian') { newElement.width = 20; newElement.height = 20; }
+                else if (type === 'text') { newElement.width = 100; newElement.height = 40; }
+                else { newElement.width = 40; newElement.height = 40; }
+                
+                setElements(prev => [...prev, newElement]); setSelectedId(id); setMode('select');
+            };
+
+            const finishRoute = () => { setActiveRouteId(null); };
+
+            const drawCanvas = () => {
+                const canvas = canvasRef.current; 
+                const map = mapInstanceRef.current;
+                if (!canvas || !map) return;
+                const ctx = canvas.getContext('2d');
+                const { elements, selectedId, screenshotMode, courierImage, activeRouteId, mode } = stateRef.current;
+
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                elements.forEach(el => {
+                    let screenX, screenY;
+                    let screenPoints = [];
+
+                    if (el.type === 'route') {
+                        screenPoints = el.points.map(p => map.latLngToContainerPoint([p.lat, p.lng]));
+                    } else {
+                        const pt = map.latLngToContainerPoint([el.lat, el.lng]);
+                        screenX = pt.x; screenY = pt.y;
+                    }
+
+                    ctx.save();
+                    if (el.id === selectedId && !screenshotMode) { ctx.shadowColor = '#facc15'; ctx.shadowBlur = 20; }
+
+                    if (el.type === 'route') {
+                        ctx.lineWidth = el.lineWidth || 5; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+                        ctx.strokeStyle = el.color; ctx.setLineDash([15, 15]);
+                        ctx.beginPath();
+                        if (screenPoints.length > 0) {
+                            ctx.moveTo(screenPoints[0].x, screenPoints[0].y);
+                            for (let i = 1; i < screenPoints.length; i++) ctx.lineTo(screenPoints[i].x, screenPoints[i].y);
+                            ctx.stroke();
+                            if (screenPoints.length > 1) {
+                                ctx.setLineDash([]);
+                                drawArrowHead(ctx, screenPoints[screenPoints.length-2], screenPoints[screenPoints.length-1]);
+                                ctx.stroke();
+                            }
+                        }
+                    } else {
+                        ctx.translate(screenX, screenY); ctx.rotate((el.rotation * Math.PI) / 180); ctx.scale(el.scale, el.scale);
+                        if (['car', 'truck', 'bus'].includes(el.type)) {
+                            if (el.type === 'car') draw3DCar(ctx, el.width, el.height, el.color);
+                            else if (el.type === 'bus') draw3DBus(ctx, el.width, el.height, el.color);
+                            else if (el.type === 'truck') draw3DTruck(ctx, el.width, el.height, el.color);
+                        } else if (el.type === 'text') {
+                            ctx.font = 'bold 16px Arial'; ctx.fillStyle = 'black'; ctx.textAlign = 'center';
+                            ctx.fillText(el.text, 0, 0);
+                        } else if (el.type === 'sign' && el.subType === 'crash_point') {
+                            drawExplosion(ctx, el.width, el.height);
+                        } else {
+                            ctx.fillStyle = el.color; ctx.fillRect(-el.width/2, -el.height/2, el.width, el.height);
+                        }
+                    }
+                    ctx.restore();
+                });
+            };
+
+            useEffect(() => {
+                let frame;
+                const loop = () => { drawCanvas(); frame = requestAnimationFrame(loop); };
+                loop();
+                return () => cancelAnimationFrame(frame);
+            }, []);
+
+            return (
+                <div className="flex flex-col h-screen bg-slate-100 font-sans overflow-hidden">
+                    {!screenshotMode && (
+                        <div className="bg-white p-2 shadow z-20 flex gap-2 items-center justify-between border-b">
+                            <div className="flex items-center gap-2 font-bold text-blue-900">
+                                <Icon name="alert-triangle" className="text-red-500"/> 
+                                {isViewOnly ? 'Kaza Tutanağı (Salt Okunur)' : 'Kaza Tutanağı'}
+                            </div>
+                            
+                            <div className="flex gap-1 bg-gray-50 p-1 rounded border text-xs items-center">
+                                {!isViewOnly && (
+                                    <>
+                                        <button onClick={handleZoomOut} className="p-1 hover:bg-gray-200 rounded" ><Icon name="minus" size={14}/></button>
+                                        <button onClick={handleZoomIn} className="p-1 hover:bg-gray-200 rounded" ><Icon name="plus" size={14}/></button>
+                                    </>
+                                )}
+                                <input type="text" placeholder="Link veya Lat" className="w-32 p-1 border rounded" value={inputCoords.lat} onChange={e=>setInputCoords({...inputCoords, lat:e.target.value})}/>
+                                <input type="text" placeholder="Lng" className="w-20 p-1 border rounded" value={inputCoords.lng} onChange={e=>setInputCoords({...inputCoords, lng:e.target.value})}/>
+                                {!isViewOnly && (
+                                    <button onClick={handleSmartLocationSearch} className="bg-blue-600 text-white p-1 rounded" title="Konum Bul"><Icon name="navigation" size={14}/></button>
+                                )}
+                            </div>
+                            <div className="flex gap-2">
+                                <button onClick={generateAccidentReport} className="flex items-center gap-1 bg-purple-600 text-white px-3 py-1 rounded text-xs font-bold hover:bg-purple-700 shadow-sm">
+                                    <Icon name="brain-circuit" size={14}/> Analiz Et
+                                </button>
+                                <button onClick={() => setShowHelp(true)} className="flex items-center gap-1 bg-orange-500 text-white px-3 py-1 rounded text-xs font-bold hover:bg-orange-600 shadow-sm">
+                                    <Icon name="help-circle" size={14}/> Yardım
+                                </button>
+                                {!isViewOnly && (
+                                    <button onClick={downloadAsHtml} className="flex items-center gap-1 bg-blue-600 text-white px-3 py-1 rounded text-xs font-bold hover:bg-blue-700">
+                                        <Icon name="download" size={14}/> HTML İndir
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    )}
+
+                    {showHelp && (
+                        <div className="absolute inset-0 z-50 flex items-center justify-center modal-overlay p-4" onClick={() => setShowHelp(false)}>
+                            <div className="bg-white rounded-lg shadow-2xl w-full max-w-lg p-6 overflow-y-auto" onClick={e => e.stopPropagation()}>
+                                <h2 className="text-xl font-bold mb-4 flex items-center gap-2 text-orange-600 border-b pb-2"><Icon name="help-circle"/> Kullanım Kılavuzu</h2>
+                                <div className="space-y-4 text-sm text-slate-700">
+                                    <p>• <strong>Konum Bulma:</strong> Koordinat kutusuna Google Maps'ten kopyaladığınız uzun linki veya koordinatları yapıştırıp mavi <Icon name="navigation" size={12}/> butonuna basın.</p>
+                                    <p>• <strong>Araç Ekleme:</strong> Sol menüden araç seçin, haritada sürükleyin.</p>
+                                    <p>• <strong>Yön Verme:</strong> Seçili aracın yönünü sol paneldeki kaydırıcıyla değiştirin.</p>
+                                    <p>• <strong>Rota Çizme:</strong> <Icon name="route" size={12}/> butonuyla aracın geliş yolunu çizin ve "Bitir" deyin.</p>
+                                </div>
+                                <button onClick={() => setShowHelp(false)} className="w-full mt-6 bg-orange-500 text-white py-2 rounded font-bold">Anladım</button>
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="flex flex-1 overflow-hidden relative">
+                        {!screenshotMode && !isViewOnly && (
+                            <div className="w-64 bg-white border-r z-20 flex flex-col shadow-lg overflow-y-auto">
+                                <div className="p-2 border-b">
+                                    <div className="flex gap-2">
+                                        <button onClick={()=>changeMode('select')} className={`flex-1 p-1 border rounded ${mode==='select'?'bg-blue-100':''}`}><Icon name="mouse-pointer-2" size={16} className="mx-auto"/></button>
+                                        <button onClick={()=>changeMode('route')} className={`flex-1 p-1 border rounded ${mode==='route'?'bg-blue-100':''}`}><Icon name="route" size={16} className="mx-auto"/></button>
+                                        <button onClick={()=>changeMode('eraser')} className={`flex-1 p-1 border rounded ${mode==='eraser'?'bg-blue-100':''}`}><Icon name="eraser" size={16} className="mx-auto"/></button>
+                                        <button onClick={()=>changeMode('pan')} className={`flex-1 p-1 border rounded ${mode==='pan'?'bg-blue-100':''}`}><Icon name="hand" size={16} className="mx-auto"/></button>
+                                    </div>
+                                    {mode==='route' && activeRouteId && (
+                                        <button onClick={finishRoute} className="w-full mt-2 py-1 bg-green-100 text-green-700 text-xs font-bold rounded">✓ Çizimi Bitir</button>
+                                    )}
+                                </div>
+
+                                <MenuItem id="vehicles" title="Araçlar" icon="car">
+                                    <ButtonEl onClick={()=>addElement('car','blue')} icon="car" label="Oto Mavi" color="text-blue-600"/>
+                                    <ButtonEl onClick={()=>addElement('car','red')} icon="car" label="Oto Kırmızı" color="text-red-600"/>
+                                    <ButtonEl onClick={()=>addElement('bus')} icon="bus" label="Otobüs"/>
+                                    <ButtonEl onClick={()=>addElement('truck')} icon="truck" label="Kamyon"/>
+                                    <ButtonEl onClick={()=>addElement('pedestrian')} icon="user" label="Yaya"/>
+                                </MenuItem>
+
+                                <MenuItem id="road" title="Yol & Trafik" icon="arrow-up">
+                                    <ButtonEl onClick={()=>addElement('sign','crash_point')} icon="zap" label="Çarpışma" color="text-red-600"/>
+                                    <ButtonEl onClick={()=>addElement('text')} icon="type" label="Yazı"/>
+                                    <ButtonEl onClick={()=>addElement('traffic_sign','priority_stop')} icon="octagon" label="DUR" color="text-red-500"/>
+                                </MenuItem>
+
+                                {selectedId && (
+                                    <div className="p-2 m-2 bg-blue-50 rounded border border-blue-100">
+                                        <div className="flex justify-between items-center mb-1">
+                                            <span className="text-[10px] font-bold text-blue-800 uppercase">Düzenle</span>
+                                            <button onClick={()=>{setElements(elements.filter(el=>el.id!==selectedId)); setSelectedId(null)}} className="text-red-500"><Icon name="trash-2" size={14}/></button>
+                                        </div>
+                                        {elements.find(e=>e.id===selectedId)?.type === 'text' && (
+                                            <input type="text" className="w-full p-1 text-xs border rounded mb-2" value={elements.find(e=>e.id===selectedId).text} onChange={e=>updateSelected('text', e.target.value)}/>
+                                        )}
+                                        <div className="space-y-2">
+                                            <div><label className="text-[9px] block">Yön</label><input type="range" min="0" max="360" className="w-full h-1" value={elements.find(e=>e.id===selectedId).rotation} onChange={e=>updateSelected('rotation', parseInt(e.target.value))}/></div>
+                                            <div><label className="text-[9px] block">Boyut</label><input type="range" min="0.5" max="3" step="0.1" className="w-full h-1" value={elements.find(e=>e.id===selectedId).scale} onChange={e=>updateSelected('scale', parseFloat(e.target.value))}/></div>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        <div className="flex-1 relative bg-gray-200 overflow-hidden">
+                            <div ref={mapContainerRef} className="absolute inset-0 z-0 h-full w-full"></div>
+                            
+                            <canvas 
+                                ref={canvasRef} width={canvasSize.width} height={canvasSize.height}
+                                className={`absolute inset-0 z-10 ${isMapLocked&&mode!=='pan'?'cursor-crosshair pointer-events-auto':'pointer-events-none'}`}
+                                onMouseDown={(e) => {
+                                    if (isViewOnly || !isMapLocked) return;
+                                    const rect = canvasRef.current.getBoundingClientRect();
+                                    const x = e.clientX - rect.left; const y = e.clientY - rect.top;
+                                    const latlng = mapInstanceRef.current.containerPointToLatLng([x, y]);
+                                    
+                                    if (mode === 'route') {
+                                        if (activeRouteId) {
+                                            setElements(prev => prev.map(el => el.id === activeRouteId ? { ...el, points: [...el.points, {lat: latlng.lat, lng: latlng.lng}] } : el));
+                                        } else {
+                                            const nid = Date.now().toString();
+                                            setElements(prev => [...prev, {id: nid, type:'route', points:[{lat:latlng.lat, lng:latlng.lng}], color:drawingColor, lineWidth:drawingWidth}]);
+                                            setActiveRouteId(nid);
+                                        }
+                                        return;
+                                    }
+
+                                    let clickedId = null;
+                                    [...elements].reverse().forEach(el => {
+                                        if (clickedId || el.type==='route') return;
+                                        const pt = mapInstanceRef.current.latLngToContainerPoint([el.lat, el.lng]);
+                                        if (Math.abs(pt.x-x) < 30 && Math.abs(pt.y-y) < 30) clickedId = el.id;
+                                    });
+                                    if (clickedId) { setSelectedId(clickedId); setAction('moving'); setDragStart(latlng); } else { setSelectedId(null); }
+                                }}
+                                onMouseMove={(e) => {
+                                    if (action === 'moving' && selectedId) {
+                                        const rect = canvasRef.current.getBoundingClientRect();
+                                        const x = e.clientX - rect.left; const y = e.clientY - rect.top;
+                                        const latlng = mapInstanceRef.current.containerPointToLatLng([x, y]);
+                                        const dLat = latlng.lat - dragStart.lat; const dLng = latlng.lng - dragStart.lng;
+                                        setElements(prev => prev.map(el => el.id === selectedId ? {...el, lat: el.lat+dLat, lng: el.lng+dLng} : el));
+                                        setDragStart(latlng);
+                                    }
+                                }}
+                                onMouseUp={() => setAction('none')}
+                            />
+
+                            {analysisReport && (
+                                <div className="absolute top-4 right-4 w-72 z-30 bg-white rounded-lg shadow-2xl border border-purple-200 p-4 max-h-[80vh] overflow-y-auto">
+                                    <div className="flex justify-between items-center mb-2 border-b pb-1">
+                                        <h3 className="font-bold text-purple-700 text-sm">Yapay Zeka Raporu</h3>
+                                        <button onClick={()=>setAnalysisReport(null)} className="text-gray-400 hover:text-gray-600"><Icon name="x" size={14}/></button>
+                                    </div>
+                                    <div className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">{analysisReport}</div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<MapAccidentSketch />);
+    </script>
+</body>
+</html>
